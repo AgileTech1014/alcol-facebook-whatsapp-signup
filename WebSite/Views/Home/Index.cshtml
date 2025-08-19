@@ -1,0 +1,268 @@
+﻿@{
+    ViewData["Title"] = "WhatsApp Signup";
+}
+
+<style>
+    body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        background-color: #f5f7fa;
+        margin: 0;
+        padding: 0;
+    }
+
+    .signup-container {
+        max-width: 700px;
+        margin: 60px auto;
+        background: #ffffff;
+        border-radius: 12px;
+        padding: 40px;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.05);
+    }
+
+    .signup-container h2 {
+        margin-bottom: 20px;
+        font-size: 28px;
+        color: #333;
+        text-align: center;
+    }
+
+    .btn-facebook {
+        background-color: #1877f2;
+        color: white;
+        border: none;
+        border-radius: 6px;
+        padding: 10px 35px;
+        font-size: 16px;
+        font-weight: bold;
+        cursor: pointer;
+        display: block;
+        margin: 0 auto 30px auto;
+        transition: background-color 0.2s ease;
+    }
+
+    .btn-facebook:hover {
+        background-color: #155fc1;
+    }
+
+    .btn-fetch {
+        background-color: #28a745;
+        color: white;
+        border: none;
+        border-radius: 6px;
+        padding: 8px 20px;
+        font-size: 14px;
+        font-weight: bold;
+        cursor: pointer;
+        margin-top: 10px;
+        margin-bottom: 10px;
+        transition: background-color 0.2s ease;
+    }
+
+    .btn-fetch:hover {
+        background-color: #218838;
+    }
+
+    .code-block {
+        background: #1e1e1e;
+        color: #dcdcdc;
+        padding: 16px;
+        border-radius: 8px;
+        font-family: Consolas, Monaco, 'Courier New', monospace;
+        font-size: 13px;
+        overflow-x: auto;
+        white-space: pre-wrap;
+        word-break: break-word;
+        margin-top: 8px;
+    }
+
+    .label {
+        margin: 12px 0 4px;
+        font-weight: bold;
+        color: #555;
+    }
+
+    .section {
+        margin-top: 30px;
+    }
+
+    .hidden {
+        display: none;
+    }
+</style>
+
+<div class="signup-container">
+    <h2>Connect Your WhatsApp Business</h2>
+
+    <div id="fb-root"></div>
+
+    <button class="btn-facebook" onclick="launchWhatsAppSignup()">Login With Facebook</button>
+
+    <div class="section">
+        <div class="label">Session Info Response:</div>
+        <pre id="session-info-response" class="code-block">Waiting...</pre>
+
+        <div class="label">SDK Response:</div>
+        <pre id="sdk-response" class="code-block">Waiting...</pre>
+
+        <div id="access-token-section" class="hidden">
+            <div class="label">Access Token:</div>
+            <pre id="access-token" class="code-block">Waiting...</pre>
+        </div>
+
+        <div id="business-info-section" class="hidden">
+            <div class="label">Shared WhatsApp Business Account</div>
+            <button class="btn-fetch" onclick="fetchBusinessInfo()">Fetch Business Info</button>
+            <pre id="business-info" class="code-block">Waiting...</pre>
+        </div>
+
+        <div id="phone-numbers-section" class="hidden">
+            <div class="label">Phone Numbers</div>
+            <button class="btn-fetch" onclick="fetchPhoneNumbers()">Fetch Phone Numbers</button>
+            <pre id="phone-info" class="code-block">Waiting...</pre>
+        </div>
+    </div>
+</div>
+
+<script>
+    let sessionData = null;
+    let accessToken = null;
+
+
+    // Handle Embedded Signup messages from Facebook
+    window.addEventListener('message', (event) => {
+        if (event.origin !== "https://www.facebook.com" && event.origin !== "https://web.facebook.com") {
+            return;
+        }
+
+        try {
+            const data = JSON.parse(event.data);
+            if (data.type === 'WA_EMBEDDED_SIGNUP') {
+                if (data.event === 'FINISH') {
+                    sessionData = data.data;
+                    console.log("SIGNUP COMPLETE:", data.data);
+                } else if (data.event === 'CANCEL') {
+                    const {current_step} = data.data;
+                    console.warn("Cancel at ", current_step);
+                } else if (data.event === 'ERROR') {
+                    const {error_message} = data.data;
+                    console.error("error ", error_message);
+                }
+            }
+
+            document.getElementById("session-info-response").textContent = JSON.stringify(data, null, 2);
+        } catch {
+            console.log('Non JSON Responses', event.data);
+        }
+    });
+
+    const fbLoginCallback = (response) => {
+        console.log("FB.login response:", response);
+        document.getElementById("sdk-response").textContent = JSON.stringify(response, null, 2);
+
+        const oauthCode = response.authResponse?.code;
+        if (!oauthCode) {
+            document.getElementById("access-token").textContent = JSON.stringify({ error: "OAuth code is not available." }, null, 2);
+            return;
+        }
+
+        fetch('/api/access-token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 
+                code: oauthCode 
+            })
+        })
+        .then(res => res.json())
+        .then(json => {
+            if (!json.access_token) {
+                document.getElementById("access-token").textContent = JSON.stringify({ error: "Token exchange failed." }, null, 2);
+                return;
+            }
+
+            accessToken = json.access_token;
+            document.getElementById("access-token").textContent = JSON.stringify(json, null, 2);
+            document.getElementById("access-token-section").classList.remove("hidden");
+
+            document.getElementById("business-info-section").classList.remove("hidden");
+            document.getElementById("phone-numbers-section").classList.remove("hidden");
+        })
+        .catch(err => {
+            document.getElementById("business-info").textContent = JSON.stringify({ error: "Failed to fetch access token." }, null, 2);
+            console.error("Error fetching access token:", err);
+        });      
+    }
+
+    const fetchBusinessInfo = () => {
+        const wabaId = sessionData?.waba_id;
+        if (!wabaId) {
+            document.getElementById("business-info").textContent = JSON.stringify({ error: "WABA ID is not available." }, null, 2);
+            return;
+        }
+
+        fetch('/api/business-info', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 
+                access_token: accessToken,
+                waba_id: wabaId
+            })
+        })
+        .then(res => res.json())
+        .then(json => {
+            document.getElementById("business-info").textContent = JSON.stringify(json, null, 2);
+        })
+        .catch(err => {
+            document.getElementById("business-info").textContent = JSON.stringify({ error: "Failed to fetch business info." }, null, 2);
+            console.error("Error fetching business info:", err);
+        });
+    };
+
+    const fetchPhoneNumbers = () => {
+        const wabaId = sessionData?.waba_id;
+        if (!wabaId) {
+            document.getElementById("phone-info").textContent = JSON.stringify({ error: "WABA ID is not available." }, null, 2);
+            return;
+        }
+
+        fetch('/api/phone-numbers', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 
+                access_token: accessToken,
+                waba_id: wabaId
+            })
+        })
+        .then(res => res.json())
+        .then(json => {
+            document.getElementById("phone-info").textContent = JSON.stringify(json, null, 2);
+        })
+        .catch(err => {
+            document.getElementById("business-info").textContent = JSON.stringify({ error: "Failed to fetch phone info." }, null, 2);
+            console.error("Error fetching phone numbers:", err);
+        });
+    };
+
+    const launchWhatsAppSignup = () => {
+        FB.login(fbLoginCallback, {
+            config_id: '1739709656593179',
+            response_type: 'code',
+            override_default_response_type: true,
+            extras: {
+                setup: {},
+                featureType: '',
+                sessionInfoVersion: '2',
+            }
+        });
+    };
+
+    window.fbAsyncInit = function () {
+        FB.init({
+            appId: '1010400500066360',
+            autoLogAppEvents: true,
+            xfbml: true,
+            version: 'v22.0'
+        });
+    };
+</script>
+
+<script async defer crossorigin="anonymous" src="https://connect.facebook.net/en_US/sdk.js"></script>
